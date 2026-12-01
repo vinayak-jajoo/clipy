@@ -605,7 +605,12 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
     if (!paused) return;
     let maxSeconds = options.maxSeconds;
     if (maxSeconds !== undefined) {
-      const recordedSec = segments.reduce((n, s) => n + Math.max(0, s.endedAt - s.startedAt), 0) / 1000;
+      // A segment's file runs past its endedAt (ffmpeg is still writing when
+      // it is told to stop), so count the video the segments really hold.
+      for (const s of segments) {
+        if (s.videoMs === undefined) s.videoMs = (await probe(s.path, realRunner, env))?.durationMs ?? undefined;
+      }
+      const recordedSec = segments.reduce((n, s) => n + Math.max(0, s.videoMs ?? s.endedAt - s.startedAt), 0) / 1000;
       maxSeconds = Math.max(0.1, maxSeconds - recordedSec);
     }
     const path = join(segmentDir(), `seg-${segments.length}.mp4`);
@@ -648,7 +653,8 @@ export async function startCapture(options: CaptureOptions, internal: StartOptio
       if ((statOrNull(outPath)?.size ?? 0) === 0) throw noVideo();
       recoveryDir = null;
 
-      const recordedMs = kept.reduce((n, s) => n + Math.max(0, s.endedAt - s.startedAt), 0);
+      // In video time, like the limit resume() gave the last segment.
+      const recordedMs = kept.reduce((n, s) => n + Math.max(0, s.videoMs ?? s.endedAt - s.startedAt), 0);
       // Only the segment that was recording at stop() can have ended early or
       // crashed; a segment ended by pause() stopped on purpose.
       const recording = wasRecording ? segments[segments.length - 1] : undefined;
